@@ -90,7 +90,19 @@ function runSuiteTests(baseDir, filterName = "") {
 
 
 async function startFleet(rootDir, filter = "") {
+  const fs = require("node:fs");
   const { spawn } = require("node:child_process");
+  fs.writeFileSync("/tmp/nano-fleet.log", "");
+  const extraArgs = {
+    "nano-uptime-probe": ["--targets", "http://localhost:8190/health"],
+    "nano-chaos-proxy": ["--target", "http://127.0.0.1:8190"],
+    "nano-rate-limit": ["--target", "http://127.0.0.1:8190"],
+    "nano-circuit": ["--target", "http://127.0.0.1:8190"],
+    "nano-log-shipper": ["--file", "/tmp/nano-fleet.log", "--endpoint", "http://127.0.0.1:8090"],
+    "nano-config-vault": ["serve", "--key", "nano-fleet-master-key"],
+    "nano-lb": ["--targets", "http://127.0.0.1:8190"],
+    "nano-dns-mock": ["--port", "15353", "--http-port", "8230"]
+  };
   const services = discoverPackages(rootDir).filter(
     (p) => p.installed && p.port && p.health && (!filter || p.name.includes(filter))
   );
@@ -107,7 +119,10 @@ async function startFleet(rootDir, filter = "") {
     return false;
   };
   for (const svc of services) {
-    const child = spawn(process.execPath, ["bin/cli.js", "--port", String(svc.port)], {
+    const args = svc.name === "nano-dns-mock"
+      ? ["bin/cli.js", ...extraArgs[svc.name]]
+      : ["bin/cli.js", ...(extraArgs[svc.name] || []), "--port", String(svc.port)];
+    const child = spawn(process.execPath, args, {
       cwd: svc.dir,
       env: { ...process.env, PORT: String(svc.port) },
       stdio: "ignore"
