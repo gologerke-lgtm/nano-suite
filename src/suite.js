@@ -88,7 +88,51 @@ function runSuiteTests(baseDir, filterName = "") {
   });
 }
 
+
+async function startFleet(rootDir, filter = "") {
+  const { spawn } = require("node:child_process");
+  const services = discoverPackages(rootDir).filter(
+    (p) => p.installed && p.port && p.health && (!filter || p.name.includes(filter))
+  );
+  const procs = [];
+  const waitHealth = async (port, healthPath, timeoutMs = 4000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const res = await fetch("http://127.0.0.1:" + port + healthPath);
+        if (res.ok) return true;
+      } catch {}
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return false;
+  };
+  for (const svc of services) {
+    const child = spawn(process.execPath, ["bin/cli.js", "--port", String(svc.port)], {
+      cwd: svc.dir,
+      env: { ...process.env, PORT: String(svc.port) },
+      stdio: "ignore"
+    });
+    procs.push({ svc, child });
+  }
+  const statuses = await Promise.all(
+    procs.map(async ({ svc, child }) => ({
+      name: svc.name,
+      port: svc.port,
+      health: svc.health,
+      pid: child.pid,
+      healthy: await waitHealth(svc.port, svc.health)
+    }))
+  );
+  const stopAll = () => {
+    for (const { child } of procs) {
+      try { child.kill("SIGTERM"); } catch {}
+    }
+  };
+  return { statuses, stopAll };
+}
+
 module.exports = {
+  startFleet,
   CATALOG,
   discoverPackages,
   loadSdk,

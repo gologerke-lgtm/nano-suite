@@ -31,3 +31,14 @@ test("CLI list and --help exit 0", async () => {
   const parsed = JSON.parse(listOut);
   assert.equal(parsed.length, 25);
 });
+
+test("startFleet boots filtered HTTP services and verifies /health", async () => {
+  const { startFleet } = require("../src/suite");
+  const { statuses, stopAll } = await startFleet(undefined, "nano-feature-flags");
+  try {
+    assert.equal(statuses.length, 1);
+    assert.equal(statuses[0].healthy, true);
+  } finally {
+    stopAll();
+  }
+});
