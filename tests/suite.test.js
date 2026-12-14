@@ -6,10 +6,10 @@ const { CATALOG, discoverPackages, loadSdk } = require("../src/suite");
 
 const execFileAsync = promisify(execFile);
 
-test("discoverPackages detects all 22 installed nano-* packages and loadSdk exports core classes", () => {
-  assert.equal(CATALOG.length, 22);
+test("discoverPackages detects all 23 installed nano-* packages and loadSdk exports core classes", () => {
+  assert.equal(CATALOG.length, 23);
   const found = discoverPackages();
-  assert.equal(found.length, 22);
+  assert.equal(found.length, 23);
   assert.equal(found.every((p) => p.installed), true);
 
   const sdk = loadSdk();
@@ -18,6 +18,7 @@ test("discoverPackages detects all 22 installed nano-* packages and loadSdk expo
   assert.equal(typeof sdk.NanoRouter, "function");
   assert.equal(typeof sdk.WsHub, "function");
   assert.equal(typeof sdk.renderTable, "function");
+  assert.equal(typeof sdk.SessionStore, "function");
 });
 
 test("CLI list and --help exit 0", async () => {
@@ -26,5 +27,5 @@ test("CLI list and --help exit 0", async () => {
 
   const { stdout: listOut } = await execFileAsync(process.execPath, ["bin/cli.js", "list", "--json"], { encoding: "utf8" });
   const parsed = JSON.parse(listOut);
-  assert.equal(parsed.length, 22);
+  assert.equal(parsed.length, 23);
 });

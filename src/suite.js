@@ -24,7 +24,8 @@ const CATALOG = [
   { name: "nano-stream-etl", entry: "src/etl.js", port: null, health: null },
   { name: "nano-dns-mock", entry: "src/dns.js", port: 8230, health: "/_dns/stats" },
   { name: "nano-ws-hub", entry: "src/ws.js", port: 8240, health: "/_ws/stats" },
-  { name: "nano-cli-ui", entry: "src/ui.js", port: null, health: null }
+  { name: "nano-cli-ui", entry: "src/ui.js", port: null, health: null },
+  { name: "nano-auth-session", entry: "src/session.js", port: 8250, health: "/health" }
 ];
 
 function resolveRoot(baseDir) {
