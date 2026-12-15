@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { SuiteOrchestrator, createSuiteServer, buildDefaultFleet } = require("../src");
 
-test("builds default 7-service fleet topology with encrypted vault, job queue, and pub/sub broker", () => {
+test("builds default 8-service fleet topology with vault, queue, pub/sub, and feature flags", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-manifest-"));
   try {
     const fleet = buildDefaultFleet({
@@ -14,9 +14,10 @@ test("builds default 7-service fleet topology with encrypted vault, job queue, a
       proxyPort: 9080,
       cacheHttpPort: 9100,
       queuePort: 9130,
-      pubsubHttpPort: 9140
+      pubsubHttpPort: 9140,
+      flagsPort: 9150
     });
-    assert.equal(fleet.services.length, 7);
+    assert.equal(fleet.services.length, 8);
     assert.equal(fs.existsSync(fleet.vaultFile), true);
     const proxySvc = fleet.services.find((s) => s.name === "nano-rate-proxy");
     assert.deepEqual(proxySvc.dependsOn, [
@@ -24,11 +25,13 @@ test("builds default 7-service fleet topology with encrypted vault, job queue, a
       "nano-cron-runner",
       "nano-env-vault",
       "nano-job-queue",
-      "nano-pub-sub"
+      "nano-pub-sub",
+      "nano-feature-flags"
     ]);
     assert.ok(proxySvc.args.includes("/cache=http://127.0.0.1:9100"));
     assert.ok(proxySvc.args.includes("/queue=http://127.0.0.1:9130"));
     assert.ok(proxySvc.args.includes("/events=http://127.0.0.1:9140"));
+    assert.ok(proxySvc.args.includes("/flags=http://127.0.0.1:9150"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
@@ -94,7 +97,6 @@ test("supervises child processes, streams live SSE logs, auto-restarts crashes, 
     assert.equal(demo.healthy, true);
     assert.ok(flaky.restarts >= 1);
 
-    // Connect to live SSE log stream for demo-worker and read backfill + live events
     const sseController = new AbortController();
     const sseRes = await fetch(`${baseUrl}/api/services/demo-worker/stream`, {
       signal: sseController.signal

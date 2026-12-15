@@ -32,7 +32,7 @@ async function waitForFleetHealthy(orchestrator, timeoutMs = 5000) {
   return orchestrator.checkHealthOnce();
 }
 
-test("end-to-end fleet routing: boots all 7 services and proxies /cache, /cron, /vault, /queue, and /events", async () => {
+test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, /vault, /queue, /events, and /flags", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-e2e-"));
   const [
     suitePort,
@@ -44,8 +44,9 @@ test("end-to-end fleet routing: boots all 7 services and proxies /cache, /cron, 
     vaultPort,
     queuePort,
     pubsubHttpPort,
-    pubsubTcpPort
-  ] = await getFreePorts(10);
+    pubsubTcpPort,
+    flagsPort
+  ] = await getFreePorts(11);
 
   const fleet = buildDefaultFleet({
     stateDir: tmpDir,
@@ -58,7 +59,8 @@ test("end-to-end fleet routing: boots all 7 services and proxies /cache, /cron, 
     vaultPort,
     queuePort,
     pubsubHttpPort,
-    pubsubTcpPort
+    pubsubTcpPort,
+    flagsPort
   });
 
   const orchestrator = new SuiteOrchestrator({
@@ -77,8 +79,8 @@ test("end-to-end fleet routing: boots all 7 services and proxies /cache, /cron, 
 
     await orchestrator.startAll();
     const healthSnap = await waitForFleetHealthy(orchestrator);
-    assert.equal(healthSnap.runningCount, 7, JSON.stringify(healthSnap.services));
-    assert.equal(healthSnap.healthyCount, 7, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.runningCount, 8, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.healthyCount, 8, JSON.stringify(healthSnap.services));
     assert.equal(healthSnap.vaultEnabled, true);
 
     // 1. Read decrypted vault secret via nano-rate-proxy (/vault/*)
@@ -127,18 +129,28 @@ test("end-to-end fleet routing: boots all 7 services and proxies /cache, /cron, 
     const pubRes = await fetch(`${proxyBase}/events/topics/fleet.ready`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ payload: { services: 7 }, retain: true })
+      body: JSON.stringify({ payload: { services: 8 }, retain: true })
     });
     assert.equal(pubRes.status, 202);
     assert.equal(pubRes.headers.get("x-proxy-route"), "/events");
 
     const retainedRes = await (await fetch(`${proxyBase}/events/retained?pattern=fleet.*`)).json();
     assert.equal(retainedRes.messages.length, 1);
-    assert.deepEqual(retainedRes.messages[0].payload, { services: 7 });
+    assert.deepEqual(retainedRes.messages[0].payload, { services: 8 });
 
-    // 6. Verify nano-suite API reports 7/7 healthy
+    // 6. Evaluate seeded feature flag in nano-feature-flags via nano-rate-proxy (/flags/*)
+    const evalRes = await fetch(`${proxyBase}/flags/evaluate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key: "suite-live-mode", context: { userId: "admin-1" } })
+    });
+    assert.equal(evalRes.status, 200);
+    assert.equal(evalRes.headers.get("x-proxy-route"), "/flags");
+    assert.equal((await evalRes.json()).enabled, true);
+
+    // 7. Verify nano-suite API reports 8/8 healthy
     const apiFleet = await (await fetch(`${suiteBase}/api/fleet`)).json();
-    assert.equal(apiFleet.healthyCount, 7);
+    assert.equal(apiFleet.healthyCount, 8);
   } finally {
     await web.close();
     await orchestrator.stopAll();
