@@ -18,8 +18,11 @@ function renderDashboardHtml() {
     .warn { background: #78350f; color: #fcd34d; }
     .bad { background: #7f1d1d; color: #fca5a5; }
     button { background: #2563eb; color: #fff; border: none; padding: 6px 10px; border-radius: 6px; cursor: pointer; margin-right: 6px; font-size: 12px; }
+    button.stream { background: #059669; }
     button.stop { background: #dc2626; }
-    pre { background: #020617; padding: 14px; border-radius: 8px; overflow-x: auto; font-size: 12px; max-height: 260px; }
+    button.secondary { background: #334155; }
+    .log-bar { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 8px; }
+    pre { background: #020617; padding: 14px; border-radius: 8px; overflow-y: auto; font-size: 12px; height: 280px; margin: 0; line-height: 1.45; }
   </style>
 </head>
 <body>
@@ -31,9 +34,69 @@ function renderDashboardHtml() {
     </thead>
     <tbody id="rows"></tbody>
   </table>
-  <h3>Service Logs (<span id="logTarget">none</span>)</h3>
-  <pre id="logs">Click "Logs" on any service to inspect output.</pre>
+  <div class="log-bar">
+    <div>
+      <strong>Live Logs:</strong> <span id="logTarget">none</span>
+      <span id="streamBadge" class="pill warn" style="margin-left:8px;">IDLE</span>
+    </div>
+    <div>
+      <button class="stream" onclick="streamAll()">Stream All</button>
+      <button class="secondary" onclick="clearLogs()">Clear</button>
+      <button class="stop" onclick="stopStream()">Stop Stream</button>
+    </div>
+  </div>
+  <pre id="logs">Click "Stream" on any service or "Stream All" to tail live output over SSE.</pre>
   <script>
+    let activeSource = null;
+
+    function appendLogLine(text) {
+      const pre = document.getElementById('logs');
+      pre.textContent += (pre.textContent ? '\\n' : '') + text;
+      pre.scrollTop = pre.scrollHeight;
+    }
+
+    function stopStream() {
+      if (activeSource) {
+        activeSource.close();
+        activeSource = null;
+      }
+      const badge = document.getElementById('streamBadge');
+      badge.textContent = 'IDLE';
+      badge.className = 'pill warn';
+    }
+
+    function clearLogs() {
+      document.getElementById('logs').textContent = '';
+    }
+
+    function openStream(url, label) {
+      stopStream();
+      clearLogs();
+      document.getElementById('logTarget').textContent = label;
+      const badge = document.getElementById('streamBadge');
+      badge.textContent = 'LIVE SSE';
+      badge.className = 'pill ok';
+
+      const es = new EventSource(url);
+      activeSource = es;
+      es.addEventListener('log', (ev) => {
+        const entry = JSON.parse(ev.data);
+        appendLogLine('[' + entry.service + '] ' + entry.line);
+      });
+      es.onerror = () => {
+        badge.textContent = 'RECONNECTING';
+        badge.className = 'pill warn';
+      };
+    }
+
+    function streamService(name) {
+      openStream('/api/services/' + encodeURIComponent(name) + '/stream', name);
+    }
+
+    function streamAll() {
+      openStream('/api/logs/stream', 'all services');
+    }
+
     async function refresh() {
       const res = await fetch('/api/fleet');
       const data = await res.json();
@@ -52,23 +115,19 @@ function renderDashboardHtml() {
           '<td><span class="pill ' + hlCls + '">' + (s.healthy ? 'HEALTHY' : 'UNHEALTHY') + '</span></td>' +
           '<td>' + s.restarts + '</td>' +
           '<td>' +
+            '<button class="stream" onclick="streamService(\\'' + s.name + '\\')">Stream</button>' +
             '<button onclick="act(\\'' + s.name + '\\', \\'restart\\')">Restart</button>' +
             '<button class="stop" onclick="act(\\'' + s.name + '\\', \\'stop\\')">Stop</button>' +
-            '<button onclick="viewLogs(\\'' + s.name + '\\')">Logs</button>' +
           '</td>';
         tbody.appendChild(tr);
       }
     }
+
     async function act(name, op) {
       await fetch('/api/services/' + encodeURIComponent(name) + '/' + op, { method: 'POST' });
       setTimeout(refresh, 300);
     }
-    async function viewLogs(name) {
-      document.getElementById('logTarget').textContent = name;
-      const res = await fetch('/api/services/' + encodeURIComponent(name) + '/logs');
-      const data = await res.json();
-      document.getElementById('logs').textContent = (data.lines || []).join('\\n') || '(no logs yet)';
-    }
+
     refresh();
     setInterval(refresh, 3000);
   </script>
@@ -77,6 +136,53 @@ function renderDashboardHtml() {
 }
 
 function createSuiteServer(orchestrator) {
+  const sseCleanups = new Set();
+
+  function attachLogSse(req, res, serviceFilter = null) {
+    res.writeHead(200, {
+      "Content-Type": "text/event-stream",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive"
+    });
+    res.write(": connected\n\n");
+
+    const sendEvent = (payload) => {
+      if (!res.writableEnded) {
+        res.write(`event: log\ndata: ${JSON.stringify(payload)}\n\n`);
+      }
+    };
+
+    // Send recent historical lines as initial backfill
+    const targets = serviceFilter ? [serviceFilter] : Array.from(orchestrator.services.keys());
+    for (const svcName of targets) {
+      const recent = orchestrator.tailLogs(svcName, 25);
+      for (const line of recent) {
+        sendEvent({ service: svcName, stream: "history", line, ts: new Date().toISOString() });
+      }
+    }
+
+    const onServiceLog = ({ service, stream, text }) => {
+      if (serviceFilter && service !== serviceFilter) return;
+      const lines = String(text).split(/\r?\n/).filter((l) => l.length > 0);
+      for (const line of lines) {
+        sendEvent({ service, stream, line, ts: new Date().toISOString() });
+      }
+    };
+
+    orchestrator.on("serviceLog", onServiceLog);
+
+    const cleanup = () => {
+      orchestrator.off("serviceLog", onServiceLog);
+      sseCleanups.delete(cleanup);
+      if (!res.writableEnded) {
+        res.end();
+      }
+    };
+
+    sseCleanups.add(cleanup);
+    req.on("close", cleanup);
+  }
+
   const server = http.createServer(async (req, res) => {
     const pathname = (req.url || "/").split("?")[0];
 
@@ -106,7 +212,12 @@ function createSuiteServer(orchestrator) {
       return sendJson(200, orchestrator.snapshot());
     }
 
-    const actionMatch = /^\/api\/services\/([^/]+)\/(start|stop|restart|logs)$/.exec(pathname);
+    if (req.method === "GET" && pathname === "/api/logs/stream") {
+      attachLogSse(req, res, null);
+      return;
+    }
+
+    const actionMatch = /^\/api\/services\/([^/]+)\/(start|stop|restart|logs|stream)$/.exec(pathname);
     if (actionMatch) {
       const name = decodeURIComponent(actionMatch[1]);
       const action = actionMatch[2];
@@ -114,6 +225,10 @@ function createSuiteServer(orchestrator) {
         return sendJson(404, { error: `Unknown service "${name}"` });
       }
 
+      if (action === "stream" && req.method === "GET") {
+        attachLogSse(req, res, name);
+        return;
+      }
       if (action === "logs" && req.method === "GET") {
         return sendJson(200, { service: name, lines: orchestrator.tailLogs(name, 50) });
       }
@@ -142,6 +257,7 @@ function createSuiteServer(orchestrator) {
       });
     },
     close() {
+      for (const cleanup of sseCleanups) cleanup();
       return new Promise((resolve) => {
         server.close(() => resolve());
       });
