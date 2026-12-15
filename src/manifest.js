@@ -1,5 +1,33 @@
+const crypto = require("node:crypto");
+const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { EnvVault } = require("../../nano-env-vault/src");
+
+function ensureSuiteVault(stateDir, masterKey) {
+  fs.mkdirSync(stateDir, { recursive: true });
+  const vaultFile = path.join(stateDir, "suite.vault");
+  const keyFile = path.join(stateDir, ".vault-key");
+
+  let resolvedKey = masterKey || process.env.NANO_VAULT_KEY || "";
+  if (!resolvedKey) {
+    if (fs.existsSync(keyFile)) {
+      resolvedKey = fs.readFileSync(keyFile, "utf8").trim();
+    } else {
+      resolvedKey = crypto.randomBytes(24).toString("hex");
+      fs.writeFileSync(keyFile, resolvedKey + "\n", { encoding: "utf8", mode: 0o600 });
+    }
+  }
+
+  const vault = new EnvVault({ vaultFile, masterKey: resolvedKey });
+  if (vault.secrets.size === 0) {
+    vault.set("SUITE_ENV", "production", { description: "Default nano-suite environment" });
+    vault.set("PROXY_GATEWAY_KEY", `sk_suite_${crypto.randomBytes(8).toString("hex")}`, {
+      description: "Internal gateway API key"
+    });
+  }
+  return { vaultFile, masterKey: resolvedKey };
+}
 
 function buildDefaultFleet(options = {}) {
   const home = options.homeDir || os.homedir();
@@ -10,13 +38,39 @@ function buildDefaultFleet(options = {}) {
     cron: options.cronPort || 8090,
     cacheHttp: options.cacheHttpPort || 8100,
     cacheTcp: options.cacheTcpPort || 6380,
-    tailer: options.tailerPort || 8110
+    tailer: options.tailerPort || 8110,
+    vault: options.vaultPort || 8120
   };
+
+  const vaultCfg =
+    options.skipVaultInit && options.vaultFile && options.vaultKey
+      ? { vaultFile: options.vaultFile, masterKey: options.vaultKey }
+      : ensureSuiteVault(stateDir, options.vaultKey);
 
   return {
     stateDir,
     ports,
+    vaultFile: vaultCfg.vaultFile,
+    vaultKey: vaultCfg.masterKey,
     services: [
+      {
+        name: "nano-env-vault",
+        cwd: path.join(home, "nano-env-vault"),
+        command: process.execPath,
+        args: [
+          "bin/cli.js",
+          "serve",
+          "--file",
+          vaultCfg.vaultFile,
+          "--port",
+          String(ports.vault)
+        ],
+        env: {
+          NANO_VAULT_KEY: vaultCfg.masterKey
+        },
+        healthUrl: `http://127.0.0.1:${ports.vault}/health`,
+        dependsOn: []
+      },
       {
         name: "nano-ttl-cache",
         cwd: path.join(home, "nano-ttl-cache"),
@@ -31,7 +85,7 @@ function buildDefaultFleet(options = {}) {
           path.join(stateDir, "cache-snapshot.json")
         ],
         healthUrl: `http://127.0.0.1:${ports.cacheHttp}/health`,
-        dependsOn: []
+        dependsOn: ["nano-env-vault"]
       },
       {
         name: "nano-cron-runner",
@@ -47,7 +101,7 @@ function buildDefaultFleet(options = {}) {
           "suite-heartbeat|@every 30s|echo nano-suite-alive"
         ],
         healthUrl: `http://127.0.0.1:${ports.cron}/jobs`,
-        dependsOn: []
+        dependsOn: ["nano-env-vault"]
       },
       {
         name: "nano-rate-proxy",
@@ -61,6 +115,8 @@ function buildDefaultFleet(options = {}) {
           `/cache=http://127.0.0.1:${ports.cacheHttp}`,
           "--route",
           `/cron=http://127.0.0.1:${ports.cron}`,
+          "--route",
+          `/vault=http://127.0.0.1:${ports.vault}`,
           "--strip-prefix",
           "--limit",
           "120",
@@ -68,7 +124,7 @@ function buildDefaultFleet(options = {}) {
           "60000"
         ],
         healthUrl: `http://127.0.0.1:${ports.proxy}/_proxy/stats`,
-        dependsOn: ["nano-ttl-cache", "nano-cron-runner"]
+        dependsOn: ["nano-ttl-cache", "nano-cron-runner", "nano-env-vault"]
       },
       {
         name: "nano-log-tailer",
@@ -88,4 +144,4 @@ function buildDefaultFleet(options = {}) {
   };
 }
 
-module.exports = { buildDefaultFleet };
+module.exports = { buildDefaultFleet, ensureSuiteVault };

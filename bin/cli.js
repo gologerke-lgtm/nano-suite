@@ -7,6 +7,8 @@ const opts = {
   port: 8000,
   host: "127.0.0.1",
   config: null,
+  vaultFile: null,
+  vaultKey: process.env.NANO_VAULT_KEY || null,
   once: false
 };
 
@@ -15,26 +17,37 @@ for (let i = 0; i < args.length; i++) {
   if (arg === "--port" || arg === "-p") opts.port = Number(args[++i]);
   else if (arg === "--host") opts.host = args[++i];
   else if (arg === "--config" || arg === "-c") opts.config = args[++i];
+  else if (arg === "--vault-file") opts.vaultFile = args[++i];
+  else if (arg === "--vault-key") opts.vaultKey = args[++i];
   else if (arg === "--once") opts.once = true;
   else if (arg === "--help" || arg === "-h") {
     console.log(`Usage: nano-suite [options]
 
 Options:
-  -p, --port <num>      Orchestrator web dashboard & API port (default: 8000)
-      --host <addr>     Bind address (default: 127.0.0.1)
-  -c, --config <file>   Optional custom JSON service manifest
-      --once            Start fleet, run a health check, print JSON summary, and exit`);
+  -p, --port <num>        Orchestrator web dashboard & API port (default: 8000)
+      --host <addr>       Bind address (default: 127.0.0.1)
+  -c, --config <file>     Optional custom JSON service manifest
+      --vault-file <path> Path to AES-256-GCM .vault file for secret injection
+      --vault-key <key>   Master passphrase for decrypting --vault-file
+      --once              Start fleet, run a health check, print JSON summary, and exit`);
     process.exit(0);
   }
 }
 
 const fleet = opts.config
   ? JSON.parse(fs.readFileSync(opts.config, "utf8"))
-  : buildDefaultFleet({ suitePort: opts.port });
+  : buildDefaultFleet({
+      suitePort: opts.port,
+      vaultFile: opts.vaultFile,
+      vaultKey: opts.vaultKey,
+      skipVaultInit: Boolean(opts.vaultFile && opts.vaultKey)
+    });
 
 const orchestrator = new SuiteOrchestrator({
   stateDir: fleet.stateDir,
-  services: fleet.services
+  services: fleet.services,
+  vaultFile: opts.vaultFile || fleet.vaultFile || null,
+  vaultKey: opts.vaultKey || fleet.vaultKey || null
 });
 
 async function main() {

@@ -2,6 +2,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
+const { EnvVault } = require("../../nano-env-vault/src");
 
 class SuiteOrchestrator extends EventEmitter {
   constructor(options = {}) {
@@ -11,6 +12,8 @@ class SuiteOrchestrator extends EventEmitter {
     this.restartDelayMs = options.restartDelayMs ?? 1500;
     this.maxRestarts = options.maxRestarts ?? 5;
     this.healthIntervalMs = options.healthIntervalMs ?? 5000;
+    this.vaultFile = options.vaultFile || null;
+    this.vaultKey = options.vaultKey || process.env.NANO_VAULT_KEY || null;
     this.services = new Map();
     this._healthTimer = null;
     this._shuttingDown = false;
@@ -20,6 +23,14 @@ class SuiteOrchestrator extends EventEmitter {
     for (const svc of options.services || []) {
       this.register(svc);
     }
+  }
+
+  _loadVaultEnv() {
+    if (!this.vaultFile || !this.vaultKey || !fs.existsSync(this.vaultFile)) {
+      return {};
+    }
+    const vault = new EnvVault({ vaultFile: this.vaultFile, masterKey: this.vaultKey });
+    return vault.toEnvObject();
   }
 
   register(spec) {
@@ -71,9 +82,10 @@ class SuiteOrchestrator extends EventEmitter {
     entry.status = "STARTING";
     entry.lastError = null;
 
+    const injectedSecrets = this._loadVaultEnv();
     const child = spawn(entry.command, entry.args, {
       cwd: entry.cwd,
-      env: { ...process.env, ...entry.env },
+      env: { ...process.env, ...injectedSecrets, ...entry.env },
       stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -254,6 +266,7 @@ class SuiteOrchestrator extends EventEmitter {
       totalServices: list.length,
       runningCount: list.filter((s) => s.status === "RUNNING").length,
       healthyCount: list.filter((s) => s.healthy).length,
+      vaultEnabled: Boolean(this.vaultFile && this.vaultKey),
       services: list
     };
   }
