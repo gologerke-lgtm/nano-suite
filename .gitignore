@@ -1,4 +1,4 @@
 node_modules/
-.DS_Store
 *.log
-.env
+.nano-suite/
+.DS_Store

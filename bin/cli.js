@@ -1,78 +1,65 @@
 #!/usr/bin/env node
-const { parseArgs } = require("node:util");
-const { discoverPackages, runSuiteTests, startFleet } = require("../src/suite");
+const fs = require("node:fs");
+const { SuiteOrchestrator, createSuiteServer, buildDefaultFleet } = require("../src");
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: {
-    root: { type: "string", short: "r", default: "" },
-    filter: { type: "string", short: "f", default: "" },
-    json: { type: "boolean", default: false },
-    check: { type: "boolean", default: false },
-    help: { type: "boolean", short: "h", default: false }
-  }
-});
+const args = process.argv.slice(2);
+const opts = {
+  port: 8000,
+  host: "127.0.0.1",
+  config: null,
+  once: false
+};
 
-if (values.help) {
-  console.log(`Usage: nano-suite <command> [options]
-
-Commands:
-  list     List all 25 nano-* packages, default ports, and install status
-  test     Run npm test across all installed nano-* repos
-  up       Boot port-assigned microservices and probe /health endpoints
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === "--port" || arg === "-p") opts.port = Number(args[++i]);
+  else if (arg === "--host") opts.host = args[++i];
+  else if (arg === "--config" || arg === "-c") opts.config = args[++i];
+  else if (arg === "--once") opts.once = true;
+  else if (arg === "--help" || arg === "-h") {
+    console.log(`Usage: nano-suite [options]
 
 Options:
-  -r, --root <dir>     Parent directory containing nano-* repos
-  -f, --filter <text>  Filter packages by substring
-  --check              Boot services, verify /health, and exit cleanly
-  --json               Output machine-readable JSON
-  -h, --help           Show this help message`);
-  process.exit(0);
+  -p, --port <num>      Orchestrator web dashboard & API port (default: 8000)
+      --host <addr>     Bind address (default: 127.0.0.1)
+  -c, --config <file>   Optional custom JSON service manifest
+      --once            Start fleet, run a health check, print JSON summary, and exit`);
+    process.exit(0);
+  }
 }
 
-(async () => {
-  const cmd = positionals[0] || "list";
+const fleet = opts.config
+  ? JSON.parse(fs.readFileSync(opts.config, "utf8"))
+  : buildDefaultFleet({ suitePort: opts.port });
 
-  if (cmd === "up") {
-    const { statuses, stopAll } = await startFleet(values.root || undefined, values.filter);
-    if (values.json) {
-      console.log(JSON.stringify(statuses, null, 2));
-    } else {
-      for (const s of statuses) {
-        console.log(`${s.healthy ? "UP  " : "DOWN"} ${s.name.padEnd(23)} :${String(s.port).padEnd(6)} ${s.health}`);
-      }
-    }
-    if (values.check) {
-      stopAll();
-      process.exit(statuses.every((s) => s.healthy) ? 0 : 1);
-    }
-    process.on("SIGINT", () => { stopAll(); process.exit(0); });
-    process.on("SIGTERM", () => { stopAll(); process.exit(0); });
-    return;
+const orchestrator = new SuiteOrchestrator({
+  stateDir: fleet.stateDir,
+  services: fleet.services
+});
+
+async function main() {
+  await orchestrator.startAll();
+
+  if (opts.once) {
+    await new Promise((r) => setTimeout(r, 750));
+    const snap = await orchestrator.checkHealthOnce();
+    console.log(JSON.stringify(snap, null, 2));
+    await orchestrator.stopAll();
+    process.exit(0);
   }
 
-  if (cmd === "test") {
-    const results = runSuiteTests(values.root || undefined, values.filter);
-    if (values.json) {
-      console.log(JSON.stringify(results, null, 2));
-    } else {
-      for (const r of results) {
-        console.log((r.ok ? "PASS" : "FAIL") + " " + r.name.padEnd(23) + " (" + r.durationMs + "ms)");
-      }
-    }
-    process.exit(results.every((r) => r.ok) ? 0 : 1);
-  }
+  const web = createSuiteServer(orchestrator);
+  const addr = await web.listen(opts.port, opts.host);
+  console.error(`nano-suite orchestrator running ${orchestrator.services.size} services -> http://${addr.address}:${addr.port}`);
 
-  const list = discoverPackages(values.root || undefined).filter(
-    (p) => !values.filter || p.name.includes(values.filter)
-  );
-  if (values.json) {
-    console.log(JSON.stringify(list, null, 2));
-  } else {
-    for (const p of list) {
-      const portStr = p.port ? ":" + p.port : "lib";
-      const status = p.installed ? "v" + p.version : "missing";
-      console.log(p.name.padEnd(23) + " | " + status.padEnd(7) + " | " + portStr.padEnd(6) + " | " + p.description);
-    }
-  }
-})();
+  const shutdown = async () => {
+    console.error("Shutting down nano-suite fleet...");
+    await web.close();
+    await orchestrator.stopAll();
+    process.exit(0);
+  };
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
+}
+
+main();
