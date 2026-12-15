@@ -43,7 +43,8 @@ function buildDefaultFleet(options = {}) {
     queue: options.queuePort || 8130,
     pubsubHttp: options.pubsubHttpPort || 8140,
     pubsubTcp: options.pubsubTcpPort || 6390,
-    flags: options.flagsPort || 8150
+    flags: options.flagsPort || 8150,
+    webhooks: options.webhooksPort || 8160
   };
 
   const vaultCfg =
@@ -156,6 +157,20 @@ function buildDefaultFleet(options = {}) {
         dependsOn: ["nano-env-vault"]
       },
       {
+        name: "nano-webhook-relay",
+        cwd: path.join(home, "nano-webhook-relay"),
+        command: process.execPath,
+        args: [
+          "bin/cli.js",
+          "--port",
+          String(ports.webhooks),
+          "--state-file",
+          path.join(stateDir, "relay-state.json")
+        ],
+        healthUrl: `http://127.0.0.1:${ports.webhooks}/health`,
+        dependsOn: ["nano-env-vault"]
+      },
+      {
         name: "nano-rate-proxy",
         cwd: path.join(home, "nano-rate-proxy"),
         command: process.execPath,
@@ -175,6 +190,8 @@ function buildDefaultFleet(options = {}) {
           `/events=http://127.0.0.1:${ports.pubsubHttp}`,
           "--route",
           `/flags=http://127.0.0.1:${ports.flags}`,
+          "--route",
+          `/webhooks=http://127.0.0.1:${ports.webhooks}`,
           "--strip-prefix",
           "--limit",
           "120",
@@ -188,7 +205,8 @@ function buildDefaultFleet(options = {}) {
           "nano-env-vault",
           "nano-job-queue",
           "nano-pub-sub",
-          "nano-feature-flags"
+          "nano-feature-flags",
+          "nano-webhook-relay"
         ]
       },
       {

@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const http = require("node:http");
 const net = require("node:net");
 const os = require("node:os");
 const path = require("node:path");
@@ -32,7 +33,7 @@ async function waitForFleetHealthy(orchestrator, timeoutMs = 5000) {
   return orchestrator.checkHealthOnce();
 }
 
-test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, /vault, /queue, /events, and /flags", async () => {
+test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, /vault, /queue, /events, /flags, and /webhooks", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-e2e-"));
   const [
     suitePort,
@@ -45,8 +46,27 @@ test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, 
     queuePort,
     pubsubHttpPort,
     pubsubTcpPort,
-    flagsPort
-  ] = await getFreePorts(11);
+    flagsPort,
+    webhooksPort
+  ] = await getFreePorts(12);
+
+  // Spin up an external webhook receiver to verify end-to-end signed webhook delivery
+  const receivedHooks = [];
+  const hookReceiver = http.createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c.toString()));
+    req.on("end", () => {
+      receivedHooks.push({
+        event: req.headers["x-webhook-event"],
+        sig: req.headers["x-webhook-signature"],
+        body: JSON.parse(raw)
+      });
+      res.writeHead(200);
+      res.end("ok");
+    });
+  });
+  await new Promise((r) => hookReceiver.listen(0, r));
+  const hookUrl = `http://127.0.0.1:${hookReceiver.address().port}/notify`;
 
   const fleet = buildDefaultFleet({
     stateDir: tmpDir,
@@ -60,7 +80,8 @@ test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, 
     queuePort,
     pubsubHttpPort,
     pubsubTcpPort,
-    flagsPort
+    flagsPort,
+    webhooksPort
   });
 
   const orchestrator = new SuiteOrchestrator({
@@ -79,8 +100,8 @@ test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, 
 
     await orchestrator.startAll();
     const healthSnap = await waitForFleetHealthy(orchestrator);
-    assert.equal(healthSnap.runningCount, 8, JSON.stringify(healthSnap.services));
-    assert.equal(healthSnap.healthyCount, 8, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.runningCount, 9, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.healthyCount, 9, JSON.stringify(healthSnap.services));
     assert.equal(healthSnap.vaultEnabled, true);
 
     // 1. Read decrypted vault secret via nano-rate-proxy (/vault/*)
@@ -129,14 +150,14 @@ test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, 
     const pubRes = await fetch(`${proxyBase}/events/topics/fleet.ready`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ payload: { services: 8 }, retain: true })
+      body: JSON.stringify({ payload: { services: 9 }, retain: true })
     });
     assert.equal(pubRes.status, 202);
     assert.equal(pubRes.headers.get("x-proxy-route"), "/events");
 
     const retainedRes = await (await fetch(`${proxyBase}/events/retained?pattern=fleet.*`)).json();
     assert.equal(retainedRes.messages.length, 1);
-    assert.deepEqual(retainedRes.messages[0].payload, { services: 8 });
+    assert.deepEqual(retainedRes.messages[0].payload, { services: 9 });
 
     // 6. Evaluate seeded feature flag in nano-feature-flags via nano-rate-proxy (/flags/*)
     const evalRes = await fetch(`${proxyBase}/flags/evaluate`, {
@@ -148,10 +169,30 @@ test("end-to-end fleet routing: boots all 8 services and proxies /cache, /cron, 
     assert.equal(evalRes.headers.get("x-proxy-route"), "/flags");
     assert.equal((await evalRes.json()).enabled, true);
 
-    // 7. Verify nano-suite API reports 8/8 healthy
+    // 7. Register endpoint and dispatch signed webhook in nano-webhook-relay via nano-rate-proxy (/webhooks/*)
+    const regHookRes = await fetch(`${proxyBase}/webhooks/endpoints`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: "e2e-hook", url: hookUrl, secret: "whsec_e2e_test" })
+    });
+    assert.equal(regHookRes.status, 201);
+    assert.equal(regHookRes.headers.get("x-proxy-route"), "/webhooks");
+
+    const dispRes = await fetch(`${proxyBase}/webhooks/dispatch`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "fleet.verified", data: { healthy: 9 } })
+    });
+    assert.equal(dispRes.status, 200);
+    assert.equal(receivedHooks.length, 1);
+    assert.equal(receivedHooks[0].event, "fleet.verified");
+    assert.ok(receivedHooks[0].sig.startsWith("t="));
+
+    // 8. Verify nano-suite API reports 9/9 healthy
     const apiFleet = await (await fetch(`${suiteBase}/api/fleet`)).json();
-    assert.equal(apiFleet.healthyCount, 8);
+    assert.equal(apiFleet.healthyCount, 9);
   } finally {
+    await new Promise((r) => hookReceiver.close(r));
     await web.close();
     await orchestrator.stopAll();
     fs.rmSync(tmpDir, { recursive: true, force: true });
