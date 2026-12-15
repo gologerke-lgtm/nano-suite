@@ -78,9 +78,10 @@ function buildDefaultFleet(options = {}) {
           "bin/cli.js",
           path.join(stateDir, "logs", "*.log"),
           "--web",
+          "--port",
           String(ports.tailer)
         ],
-        healthUrl: `http://127.0.0.1:${ports.tailer}/stats`,
+        healthUrl: `http://127.0.0.1:${ports.tailer}/`,
         dependsOn: []
       }
     ]
