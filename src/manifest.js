@@ -46,7 +46,7 @@ function buildDefaultFleet(options = {}) {
           "--job",
           "suite-heartbeat|@every 30s|echo nano-suite-alive"
         ],
-        healthUrl: `http://127.0.0.1:${ports.cron}/health`,
+        healthUrl: `http://127.0.0.1:${ports.cron}/jobs`,
         dependsOn: []
       },
       {

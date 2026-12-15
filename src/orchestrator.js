@@ -46,6 +46,7 @@ class SuiteOrchestrator extends EventEmitter {
       _restartTimer: null,
       _manualStop: false
     };
+    fs.closeSync(fs.openSync(entry.logFile, "a"));
     this.services.set(entry.name, entry);
     return entry;
   }
