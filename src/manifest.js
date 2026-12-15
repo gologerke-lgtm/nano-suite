@@ -44,7 +44,8 @@ function buildDefaultFleet(options = {}) {
     pubsubHttp: options.pubsubHttpPort || 8140,
     pubsubTcp: options.pubsubTcpPort || 6390,
     flags: options.flagsPort || 8150,
-    webhooks: options.webhooksPort || 8160
+    webhooks: options.webhooksPort || 8160,
+    uptime: options.uptimePort || 8170,
   };
 
   const vaultCfg =
@@ -192,6 +193,8 @@ function buildDefaultFleet(options = {}) {
           `/flags=http://127.0.0.1:${ports.flags}`,
           "--route",
           `/webhooks=http://127.0.0.1:${ports.webhooks}`,
+        "--route",
+        `/uptime=http://127.0.0.1:${ports.uptime}`,
           "--strip-prefix",
           "--limit",
           "120",
@@ -209,6 +212,24 @@ function buildDefaultFleet(options = {}) {
           "nano-webhook-relay"
         ]
       },
+    {
+      name: "nano-uptime-probe",
+      cwd: path.join(home, "nano-uptime-probe"),
+      command: process.execPath,
+      args: [
+        "bin/cli.js",
+        "--port",
+        String(ports.uptime),
+        "--interval",
+        "10000",
+        "--incidents-file",
+        path.join(stateDir, "uptime-incidents.ndjson"),
+        "--targets",
+        `http://127.0.0.1:${ports.proxy}/_proxy/stats,http://127.0.0.1:${ports.vault}/health`
+      ],
+      healthUrl: `http://127.0.0.1:${ports.uptime}/sla`,
+      dependsOn: ["nano-rate-proxy", "nano-env-vault"]
+    },
       {
         name: "nano-log-tailer",
         cwd: path.join(home, "nano-log-tailer"),

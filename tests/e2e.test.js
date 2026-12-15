@@ -33,7 +33,7 @@ async function waitForFleetHealthy(orchestrator, timeoutMs = 5000) {
   return orchestrator.checkHealthOnce();
 }
 
-test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, /vault, /queue, /events, /flags, and /webhooks", async () => {
+test("end-to-end fleet routing: boots all 10 services and proxies /cache, /cron, /vault, /queue, /events, /flags, and /webhooks, and /uptime", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-e2e-"));
   const [
     suitePort,
@@ -47,8 +47,9 @@ test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, 
     pubsubHttpPort,
     pubsubTcpPort,
     flagsPort,
-    webhooksPort
-  ] = await getFreePorts(12);
+    webhooksPort,
+    uptimePort
+  ] = await getFreePorts(13);
 
   // Spin up an external webhook receiver to verify end-to-end signed webhook delivery
   const receivedHooks = [];
@@ -81,7 +82,8 @@ test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, 
     pubsubHttpPort,
     pubsubTcpPort,
     flagsPort,
-    webhooksPort
+    webhooksPort,
+    uptimePort
   });
 
   const orchestrator = new SuiteOrchestrator({
@@ -100,8 +102,8 @@ test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, 
 
     await orchestrator.startAll();
     const healthSnap = await waitForFleetHealthy(orchestrator);
-    assert.equal(healthSnap.runningCount, 9, JSON.stringify(healthSnap.services));
-    assert.equal(healthSnap.healthyCount, 9, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.runningCount, 10, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.healthyCount, 10, JSON.stringify(healthSnap.services));
     assert.equal(healthSnap.vaultEnabled, true);
 
     // 1. Read decrypted vault secret via nano-rate-proxy (/vault/*)
@@ -189,8 +191,16 @@ test("end-to-end fleet routing: boots all 9 services and proxies /cache, /cron, 
     assert.ok(receivedHooks[0].sig.startsWith("t="));
 
     // 8. Verify nano-suite API reports 9/9 healthy
+    // 8. Verify nano-uptime-probe SLA report via nano-rate-proxy (/uptime/*)
+    const slaRes = await fetch(`${proxyBase}/uptime/sla`);
+    assert.equal(slaRes.status, 200);
+    assert.equal(slaRes.headers.get("x-proxy-route"), "/uptime");
+    const slaJson = await slaRes.json();
+    assert.equal(slaJson.overallStatus, "UP");
+
+    // 9. Verify nano-suite API reports 10/10 healthy
     const apiFleet = await (await fetch(`${suiteBase}/api/fleet`)).json();
-    assert.equal(apiFleet.healthyCount, 9);
+    assert.equal(apiFleet.healthyCount, 10);
   } finally {
     await new Promise((r) => hookReceiver.close(r));
     await web.close();

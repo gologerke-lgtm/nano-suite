@@ -5,7 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { SuiteOrchestrator, createSuiteServer, buildDefaultFleet } = require("../src");
 
-test("builds default 9-service fleet topology with vault, queue, pub/sub, feature flags, and webhook relay", () => {
+test("builds default 10-service fleet topology with vault, queue, pub/sub, feature flags, and webhook relay", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-manifest-"));
   try {
     const fleet = buildDefaultFleet({
@@ -18,7 +18,7 @@ test("builds default 9-service fleet topology with vault, queue, pub/sub, featur
       flagsPort: 9150,
       webhooksPort: 9160
     });
-    assert.equal(fleet.services.length, 9);
+    assert.equal(fleet.services.length, 10);
     assert.equal(fs.existsSync(fleet.vaultFile), true);
     const proxySvc = fleet.services.find((s) => s.name === "nano-rate-proxy");
     assert.deepEqual(proxySvc.dependsOn, [
