@@ -32,9 +32,9 @@ async function waitForFleetHealthy(orchestrator, timeoutMs = 5000) {
   return orchestrator.checkHealthOnce();
 }
 
-test("end-to-end fleet routing: boots all 5 services, injects vault secrets, and proxies /cache, /cron, and /vault", async () => {
+test("end-to-end fleet routing: boots all 6 services, injects vault secrets, and proxies /cache, /cron, /vault, and /queue", async () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-e2e-"));
-  const [suitePort, proxyPort, cronPort, cacheHttpPort, cacheTcpPort, tailerPort, vaultPort] = await getFreePorts(7);
+  const [suitePort, proxyPort, cronPort, cacheHttpPort, cacheTcpPort, tailerPort, vaultPort, queuePort] = await getFreePorts(8);
 
   const fleet = buildDefaultFleet({
     stateDir: tmpDir,
@@ -44,7 +44,8 @@ test("end-to-end fleet routing: boots all 5 services, injects vault secrets, and
     cacheHttpPort,
     cacheTcpPort,
     tailerPort,
-    vaultPort
+    vaultPort,
+    queuePort
   });
 
   const orchestrator = new SuiteOrchestrator({
@@ -63,8 +64,8 @@ test("end-to-end fleet routing: boots all 5 services, injects vault secrets, and
 
     await orchestrator.startAll();
     const healthSnap = await waitForFleetHealthy(orchestrator);
-    assert.equal(healthSnap.runningCount, 5, JSON.stringify(healthSnap.services));
-    assert.equal(healthSnap.healthyCount, 5, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.runningCount, 6, JSON.stringify(healthSnap.services));
+    assert.equal(healthSnap.healthyCount, 6, JSON.stringify(healthSnap.services));
     assert.equal(healthSnap.vaultEnabled, true);
 
     // 1. Read decrypted vault secret via nano-rate-proxy (/vault/*)
@@ -73,8 +74,7 @@ test("end-to-end fleet routing: boots all 5 services, injects vault secrets, and
     });
     assert.equal(vaultRes.status, 200);
     assert.equal(vaultRes.headers.get("x-proxy-route"), "/vault");
-    const vaultBody = await vaultRes.json();
-    assert.equal(vaultBody.value, "production");
+    assert.equal((await vaultRes.json()).value, "production");
 
     // 2. Write and read a key in nano-ttl-cache via nano-rate-proxy (/cache/*)
     const putRes = await fetch(`${proxyBase}/cache/cache/fleet:status`, {
@@ -97,9 +97,22 @@ test("end-to-end fleet routing: boots all 5 services, injects vault secrets, and
     assert.equal(cronBody.status, "SUCCESS");
     assert.equal(cronBody.output, "nano-suite-alive");
 
-    // 4. Verify nano-suite API reports 5/5 healthy
+    // 4. Enqueue a background job in nano-job-queue via nano-rate-proxy (/queue/*)
+    const enqRes = await fetch(`${proxyBase}/queue/queues/default/jobs`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ payload: { task: "welcome-email" } })
+    });
+    assert.equal(enqRes.status, 201);
+    assert.equal(enqRes.headers.get("x-proxy-route"), "/queue");
+
+    await new Promise((r) => setTimeout(r, 120));
+    const queueStats = await (await fetch(`${proxyBase}/queue/stats`)).json();
+    assert.equal(queueStats.stats.completed, 1);
+
+    // 5. Verify nano-suite API reports 6/6 healthy
     const apiFleet = await (await fetch(`${suiteBase}/api/fleet`)).json();
-    assert.equal(apiFleet.healthyCount, 5);
+    assert.equal(apiFleet.healthyCount, 6);
   } finally {
     await web.close();
     await orchestrator.stopAll();

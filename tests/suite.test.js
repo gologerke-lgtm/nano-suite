@@ -5,15 +5,16 @@ const os = require("node:os");
 const path = require("node:path");
 const { SuiteOrchestrator, createSuiteServer, buildDefaultFleet } = require("../src");
 
-test("builds default 5-service fleet topology with encrypted vault integration", () => {
+test("builds default 6-service fleet topology with encrypted vault and job queue integration", () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "nano-suite-manifest-"));
   try {
-    const fleet = buildDefaultFleet({ homeDir: "/tmp/demo-home", stateDir: tmpDir, proxyPort: 9080, cacheHttpPort: 9100 });
-    assert.equal(fleet.services.length, 5);
+    const fleet = buildDefaultFleet({ homeDir: "/tmp/demo-home", stateDir: tmpDir, proxyPort: 9080, cacheHttpPort: 9100, queuePort: 9130 });
+    assert.equal(fleet.services.length, 6);
     assert.equal(fs.existsSync(fleet.vaultFile), true);
     const proxySvc = fleet.services.find((s) => s.name === "nano-rate-proxy");
-    assert.deepEqual(proxySvc.dependsOn, ["nano-ttl-cache", "nano-cron-runner", "nano-env-vault"]);
+    assert.deepEqual(proxySvc.dependsOn, ["nano-ttl-cache", "nano-cron-runner", "nano-env-vault", "nano-job-queue"]);
     assert.ok(proxySvc.args.includes("/cache=http://127.0.0.1:9100"));
+    assert.ok(proxySvc.args.includes("/queue=http://127.0.0.1:9130"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

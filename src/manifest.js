@@ -39,7 +39,8 @@ function buildDefaultFleet(options = {}) {
     cacheHttp: options.cacheHttpPort || 8100,
     cacheTcp: options.cacheTcpPort || 6380,
     tailer: options.tailerPort || 8110,
-    vault: options.vaultPort || 8120
+    vault: options.vaultPort || 8120,
+    queue: options.queuePort || 8130
   };
 
   const vaultCfg =
@@ -104,6 +105,22 @@ function buildDefaultFleet(options = {}) {
         dependsOn: ["nano-env-vault"]
       },
       {
+        name: "nano-job-queue",
+        cwd: path.join(home, "nano-job-queue"),
+        command: process.execPath,
+        args: [
+          "bin/cli.js",
+          "--port",
+          String(ports.queue),
+          "--state-file",
+          path.join(stateDir, "queue-state.json"),
+          "--worker",
+          "default|2|echo processed"
+        ],
+        healthUrl: `http://127.0.0.1:${ports.queue}/health`,
+        dependsOn: ["nano-env-vault"]
+      },
+      {
         name: "nano-rate-proxy",
         cwd: path.join(home, "nano-rate-proxy"),
         command: process.execPath,
@@ -117,6 +134,8 @@ function buildDefaultFleet(options = {}) {
           `/cron=http://127.0.0.1:${ports.cron}`,
           "--route",
           `/vault=http://127.0.0.1:${ports.vault}`,
+          "--route",
+          `/queue=http://127.0.0.1:${ports.queue}`,
           "--strip-prefix",
           "--limit",
           "120",
@@ -124,7 +143,7 @@ function buildDefaultFleet(options = {}) {
           "60000"
         ],
         healthUrl: `http://127.0.0.1:${ports.proxy}/_proxy/stats`,
-        dependsOn: ["nano-ttl-cache", "nano-cron-runner", "nano-env-vault"]
+        dependsOn: ["nano-ttl-cache", "nano-cron-runner", "nano-env-vault", "nano-job-queue"]
       },
       {
         name: "nano-log-tailer",
