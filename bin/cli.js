@@ -7,6 +7,7 @@ const opts = {
   port: 8000,
   host: "127.0.0.1",
   config: null,
+  stateDir: null,
   vaultFile: null,
   vaultKey: process.env.NANO_VAULT_KEY || null,
   once: false
@@ -17,6 +18,7 @@ for (let i = 0; i < args.length; i++) {
   if (arg === "--port" || arg === "-p") opts.port = Number(args[++i]);
   else if (arg === "--host") opts.host = args[++i];
   else if (arg === "--config" || arg === "-c") opts.config = args[++i];
+  else if (arg === "--state-dir") opts.stateDir = args[++i];
   else if (arg === "--vault-file") opts.vaultFile = args[++i];
   else if (arg === "--vault-key") opts.vaultKey = args[++i];
   else if (arg === "--once") opts.once = true;
@@ -38,6 +40,7 @@ const fleet = opts.config
   ? JSON.parse(fs.readFileSync(opts.config, "utf8"))
   : buildDefaultFleet({
       suitePort: opts.port,
+      stateDir: opts.stateDir,
       vaultFile: opts.vaultFile,
       vaultKey: opts.vaultKey,
       skipVaultInit: Boolean(opts.vaultFile && opts.vaultKey)

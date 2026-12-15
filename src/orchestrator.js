@@ -7,7 +7,7 @@ const { EnvVault } = require("../../nano-env-vault/src");
 class SuiteOrchestrator extends EventEmitter {
   constructor(options = {}) {
     super();
-    this.stateDir = options.stateDir || path.join(process.cwd(), ".nano-suite");
+    this.stateDir = options.stateDir || path.join(require("node:os").homedir(), ".nano-suite");
     this.logDir = path.join(this.stateDir, "logs");
     this.restartDelayMs = options.restartDelayMs ?? 1500;
     this.maxRestarts = options.maxRestarts ?? 5;

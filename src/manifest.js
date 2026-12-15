@@ -31,7 +31,7 @@ function ensureSuiteVault(stateDir, masterKey) {
 
 function buildDefaultFleet(options = {}) {
   const home = options.homeDir || os.homedir();
-  const stateDir = options.stateDir || path.join(process.cwd(), ".nano-suite");
+  const stateDir = options.stateDir || path.join(home, ".nano-suite");
   const ports = {
     suite: options.suitePort || 8000,
     proxy: options.proxyPort || 8080,
