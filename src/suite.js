@@ -1,3 +1,7 @@
+const os = require('node:os');
+const path = require('node:path');
+const { LogRotator } = require('./log-rotator');
+new LogRotator().start(process.env.NANO_LOG_DIR || path.join(os.homedir(), '.nano-suite', 'logs'));
 const fs = require("node:fs");
 const path = require("node:path");
 const { execSync } = require("node:child_process");
